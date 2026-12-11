@@ -9,6 +9,7 @@ export async function POST(request: Request) {
       query?: string;
       defaultCountry?: CountryCode;
       hibpApiKey?: string;
+      numverifyApiKey?: string;
     };
 
     const query = body.query?.trim() ?? "";
@@ -23,6 +24,7 @@ export async function POST(request: Request) {
     const result = await runFootprintScan(parsed, {
       defaultCountry: body.defaultCountry ?? "US",
       hibpApiKey: body.hibpApiKey,
+      numverifyApiKey: body.numverifyApiKey,
     });
 
     return NextResponse.json(result);

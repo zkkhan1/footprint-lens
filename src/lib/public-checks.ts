@@ -5,12 +5,13 @@ import type {
   EmailAnalysis,
   FootprintScanResult,
   ParsedIdentifier,
+  PhoneAnalysis,
   PlatformPresenceItem,
 } from "./footprint-types";
 import { analyzePhoneNumber } from "./phone-check";
 
 const REQUEST_HEADERS = {
-  "User-Agent": "FootprintLens/0.1 (Privacy Self-Audit; +https://github.com)",
+  "User-Agent": "FootprintLens/0.2 (Privacy Self-Audit; +https://github.com)",
   Accept: "application/json",
 };
 
@@ -69,23 +70,97 @@ async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Respon
 }
 
 async function checkGravatarByEmail(email: string): Promise<EmailAnalysis["gravatar"]> {
-  const hash = createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
-  const profileUrl = `https://gravatar.com/${hash}`;
-  const avatarUrl = `https://www.gravatar.com/avatar/${hash}?d=404&s=128`;
+  const normalized = email.trim().toLowerCase();
+  const sha256 = createHash("sha256").update(normalized).digest("hex");
+  const md5 = createHash("md5").update(normalized).digest("hex");
 
-  try {
-    const res = await fetchWithTimeout(`https://en.gravatar.com/${hash}.json`);
-    if (res.status === 200) {
+  for (const hash of [sha256, md5]) {
+    try {
+      const res = await fetchWithTimeout(`https://en.gravatar.com/${hash}.json`);
+      if (res.status !== 200) continue;
       const json = (await res.json()) as {
-        entry?: Array<{ displayName?: string; preferredUsername?: string; profileUrl?: string }>;
+        entry?: Array<{
+          displayName?: string;
+          preferredUsername?: string;
+          profileUrl?: string;
+          accounts?: Array<{ shortname?: string; url?: string }>;
+        }>;
       };
       const entry = json.entry?.[0];
       return {
         found: true,
-        profileUrl: entry?.profileUrl ?? profileUrl,
-        avatarUrl,
+        profileUrl: entry?.profileUrl ?? `https://gravatar.com/${hash}`,
+        avatarUrl: `https://www.gravatar.com/avatar/${hash}?d=404&s=128`,
         displayName: entry?.displayName ?? entry?.preferredUsername,
+        linkedAccounts: (entry?.accounts ?? [])
+          .filter((a): a is { shortname: string; url: string } => Boolean(a.shortname && a.url))
+          .slice(0, 6),
       };
+    } catch {
+      // try next hash format
+    }
+  }
+  return { found: false };
+}
+
+async function checkOpenPgpByEmail(email: string): Promise<EmailAnalysis["openPgpKey"]> {
+  const lookupUrl = `https://keys.openpgp.org/vks/v1/by-email/${encodeURIComponent(email)}`;
+  try {
+    const res = await fetchWithTimeout(lookupUrl, {
+      headers: { Accept: "application/pgp-keys, text/plain" },
+    });
+    return {
+      found: res.status === 200,
+      lookupUrl: `https://keys.openpgp.org/search?q=${encodeURIComponent(email)}`,
+    };
+  } catch {
+    return {
+      found: false,
+      lookupUrl: `https://keys.openpgp.org/search?q=${encodeURIComponent(email)}`,
+    };
+  }
+}
+
+async function checkGithubByEmail(email: string): Promise<EmailAnalysis["githubPublicMatch"]> {
+  try {
+    const userRes = await fetchWithTimeout(
+      `https://api.github.com/search/users?q=${encodeURIComponent(email)}+in:email`
+    );
+    if (userRes.ok) {
+      const data = (await userRes.json()) as {
+        items?: Array<{ login: string; html_url: string; avatar_url: string }>;
+      };
+      const first = data.items?.[0];
+      if (first) {
+        return {
+          found: true,
+          username: first.login,
+          profileUrl: first.html_url,
+          avatarUrl: first.avatar_url,
+          matchedVia: "profile",
+        };
+      }
+    }
+
+    const commitRes = await fetchWithTimeout(
+      `https://api.github.com/search/commits?q=${encodeURIComponent(`author-email:${email}`)}&per_page=1`
+    );
+    if (commitRes.ok) {
+      const commitData = (await commitRes.json()) as {
+        items?: Array<{
+          author?: { login?: string; html_url?: string; avatar_url?: string } | null;
+        }>;
+      };
+      const author = commitData.items?.[0]?.author;
+      if (author?.login) {
+        return {
+          found: true,
+          username: author.login,
+          profileUrl: author.html_url,
+          avatarUrl: author.avatar_url,
+          matchedVia: "commit_history",
+        };
+      }
     }
     return { found: false };
   } catch {
@@ -93,26 +168,94 @@ async function checkGravatarByEmail(email: string): Promise<EmailAnalysis["grava
   }
 }
 
-async function checkGithubByEmail(email: string): Promise<EmailAnalysis["githubPublicMatch"]> {
+async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachCheck"]> {
   try {
     const res = await fetchWithTimeout(
-      `https://api.github.com/search/users?q=${encodeURIComponent(email)}+in:email`
+      `https://api.xposedornot.com/v1/check-email/${encodeURIComponent(email)}?details=true`
     );
-    if (!res.ok) return { found: false };
+
+    if (res.status === 404) {
+      return {
+        status: "clean",
+        source: "XposedOrNot (Free)",
+        breaches: [],
+        note: "No breaches returned by XposedOrNot for this email.",
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        status: "unverified",
+        source: "XposedOrNot (Free)",
+        breaches: [],
+        note: `XposedOrNot returned HTTP ${res.status} (rate limit or temporary issue).`,
+      };
+    }
+
     const data = (await res.json()) as {
-      total_count?: number;
-      items?: Array<{ login: string; html_url: string; avatar_url: string }>;
+      Error?: string;
+      breaches?: string[][];
+      ExposedBreaches?: {
+        breaches_details?: Array<{
+          breach?: string;
+          domain?: string;
+          xposed_date?: string;
+          xposed_data?: string;
+        }>;
+      };
     };
-    const first = data.items?.[0];
-    if (!first) return { found: false };
+
+    if (data.Error === "Not found") {
+      return {
+        status: "clean",
+        source: "XposedOrNot (Free)",
+        breaches: [],
+        note: "No breaches returned by XposedOrNot for this email.",
+      };
+    }
+
+    const detailed = data.ExposedBreaches?.breaches_details ?? [];
+    if (detailed.length > 0) {
+      const breaches = detailed.map((b) => ({
+        name: b.breach ?? "Unknown Breach",
+        domain: b.domain,
+        breachDate: b.xposed_date,
+        dataClasses: (b.xposed_data ?? "")
+          .split(/[;,]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      }));
+      return {
+        status: "exposed",
+        source: "XposedOrNot (Free)",
+        breaches,
+        note: `Found in ${breaches.length} public breach dataset(s) via XposedOrNot.`,
+      };
+    }
+
+    const flatNames = (data.breaches ?? []).flat().filter(Boolean);
+    if (flatNames.length > 0) {
+      return {
+        status: "exposed",
+        source: "XposedOrNot (Free)",
+        breaches: flatNames.map((name) => ({ name, dataClasses: [] })),
+        note: `Found in ${flatNames.length} public breach dataset(s) via XposedOrNot.`,
+      };
+    }
+
     return {
-      found: true,
-      username: first.login,
-      profileUrl: first.html_url,
-      avatarUrl: first.avatar_url,
+      status: "clean",
+      source: "XposedOrNot (Free)",
+      breaches: [],
+      note: "No breaches returned by XposedOrNot for this email.",
     };
   } catch {
-    return { found: false };
+    return {
+      status: "unverified",
+      source: "XposedOrNot (Free)",
+      breaches: [],
+      note: "Could not reach XposedOrNot breach API within timeout.",
+    };
   }
 }
 
@@ -122,11 +265,7 @@ async function checkHibpBreaches(
 ): Promise<EmailAnalysis["breachCheck"]> {
   const key = hibpApiKey?.trim() || process.env.HIBP_API_KEY?.trim();
   if (!key) {
-    return {
-      status: "configured_required",
-      breaches: [],
-      note: "Add an optional Have I Been Pwned API key in Settings or .env.local to check breach exposure.",
-    };
+    return checkXposedOrNot(email);
   }
 
   try {
@@ -137,7 +276,7 @@ async function checkHibpBreaches(
       {
         headers: {
           "hibp-api-key": key,
-          "User-Agent": "FootprintLens/0.1",
+          "User-Agent": "FootprintLens/0.2",
         },
       }
     );
@@ -145,17 +284,14 @@ async function checkHibpBreaches(
     if (res.status === 404) {
       return {
         status: "clean",
+        source: "Have I Been Pwned",
         breaches: [],
         note: "No breaches returned by Have I Been Pwned for this email.",
       };
     }
 
     if (!res.ok) {
-      return {
-        status: "unverified",
-        breaches: [],
-        note: `HIBP returned HTTP ${res.status}. Verify your API key or rate limit.`,
-      };
+      return checkXposedOrNot(email);
     }
 
     const items = (await res.json()) as Array<{
@@ -167,6 +303,7 @@ async function checkHibpBreaches(
 
     return {
       status: items.length > 0 ? "exposed" : "clean",
+      source: "Have I Been Pwned",
       breaches: items.map((b) => ({
         name: b.Name,
         domain: b.Domain,
@@ -176,11 +313,7 @@ async function checkHibpBreaches(
       note: `Found in ${items.length} breach dataset(s) via Have I Been Pwned.`,
     };
   } catch {
-    return {
-      status: "unverified",
-      breaches: [],
-      note: "Could not reach Have I Been Pwned API within timeout.",
-    };
+    return checkXposedOrNot(email);
   }
 }
 
@@ -189,12 +322,13 @@ export async function analyzeEmail(
   domain: string,
   hibpApiKey?: string
 ): Promise<EmailAnalysis> {
-  const [mxRes, txtRes, dmarcRes, gravatar, githubMatch, breachCheck] =
+  const [mxRes, txtRes, dmarcRes, gravatar, openPgpKey, githubMatch, breachCheck] =
     await Promise.all([
       dns.resolveMx(domain).catch(() => []),
       dns.resolveTxt(domain).catch(() => []),
       dns.resolveTxt(`_dmarc.${domain}`).catch(() => []),
       checkGravatarByEmail(email),
+      checkOpenPgpByEmail(email),
       checkGithubByEmail(email),
       checkHibpBreaches(email, hibpApiKey),
     ]);
@@ -212,9 +346,358 @@ export async function analyzeEmail(
     hasSpf: flatTxt.includes("v=spf1"),
     hasDmarc: flatDmarc.includes("v=dmarc1"),
     gravatar,
+    openPgpKey,
     githubPublicMatch: githubMatch,
     breachCheck,
   };
+}
+
+async function checkBlueskyHandle(handle: string): Promise<PlatformPresenceItem> {
+  const actor = handle.includes(".") ? handle : `${handle}.bsky.social`;
+  const url = `https://bsky.app/profile/${encodeURIComponent(actor)}`;
+  try {
+    const res = await fetchWithTimeout(
+      `https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=${encodeURIComponent(actor)}`
+    );
+    if (res.status === 400 || res.status === 404) {
+      return {
+        id: "bluesky",
+        platform: "Bluesky",
+        category: "social",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No public Bluesky account for this handle.",
+        verifiedVia: "public_api",
+      };
+    }
+    if (!res.ok) {
+      return {
+        id: "bluesky",
+        platform: "Bluesky",
+        category: "social",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Bluesky API returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const data = (await res.json()) as {
+      displayName?: string;
+      description?: string;
+      avatar?: string;
+      followersCount?: number;
+    };
+    return {
+      id: "bluesky",
+      platform: "Bluesky",
+      category: "social",
+      status: "found",
+      profileUrl: url,
+      summary: `Public Bluesky profile (${data.followersCount ?? 0} followers).`,
+      displayName: data.displayName ?? actor,
+      bio: data.description,
+      avatarUrl: data.avatar,
+      followers: data.followersCount,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "bluesky",
+      platform: "Bluesky",
+      category: "social",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Bluesky public API.",
+      verifiedVia: "public_api",
+    };
+  }
+}
+
+async function checkMastodonHandle(handle: string): Promise<PlatformPresenceItem> {
+  const url = `https://mastodon.social/@${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout(
+      `https://mastodon.social/api/v1/accounts/lookup?acct=${encodeURIComponent(handle)}`
+    );
+    if (res.status === 404) {
+      return {
+        id: "mastodon",
+        platform: "Mastodon",
+        category: "social",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No account on mastodon.social for this handle.",
+        verifiedVia: "public_api",
+      };
+    }
+    if (!res.ok) {
+      return {
+        id: "mastodon",
+        platform: "Mastodon",
+        category: "social",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Mastodon API returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const data = (await res.json()) as {
+      display_name?: string;
+      url?: string;
+      avatar?: string;
+      followers_count?: number;
+    };
+    return {
+      id: "mastodon",
+      platform: "Mastodon",
+      category: "social",
+      status: "found",
+      profileUrl: data.url ?? url,
+      summary: `Public Mastodon profile (${data.followers_count ?? 0} followers).`,
+      displayName: data.display_name || handle,
+      avatarUrl: data.avatar,
+      followers: data.followers_count,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "mastodon",
+      platform: "Mastodon",
+      category: "social",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Mastodon public API.",
+      verifiedVia: "public_api",
+    };
+  }
+}
+
+async function checkChessComHandle(handle: string): Promise<PlatformPresenceItem> {
+  const clean = handle.toLowerCase();
+  const url = `https://www.chess.com/member/${encodeURIComponent(clean)}`;
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.chess.com/pub/player/${encodeURIComponent(clean)}`
+    );
+    if (res.status === 404) {
+      return {
+        id: "chesscom",
+        platform: "Chess.com",
+        category: "gaming",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No public Chess.com player profile.",
+        verifiedVia: "public_api",
+      };
+    }
+    if (!res.ok) {
+      return {
+        id: "chesscom",
+        platform: "Chess.com",
+        category: "gaming",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Chess.com API returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const data = (await res.json()) as {
+      name?: string;
+      avatar?: string;
+      followers?: number;
+      status?: string;
+    };
+    return {
+      id: "chesscom",
+      platform: "Chess.com",
+      category: "gaming",
+      status: "found",
+      profileUrl: url,
+      summary: `Public Chess.com profile (${data.followers ?? 0} followers).`,
+      displayName: data.name ?? handle,
+      avatarUrl: data.avatar,
+      followers: data.followers,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "chesscom",
+      platform: "Chess.com",
+      category: "gaming",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Chess.com API.",
+      verifiedVia: "public_api",
+    };
+  }
+}
+
+async function checkRobloxHandle(handle: string): Promise<PlatformPresenceItem> {
+  const fallbackUrl = `https://www.roblox.com/search/users?keyword=${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout("https://users.roblox.com/v1/usernames/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usernames: [handle], excludeBannedUsers: false }),
+    });
+    if (!res.ok) {
+      return {
+        id: "roblox",
+        platform: "Roblox",
+        category: "gaming",
+        status: "unverified",
+        profileUrl: fallbackUrl,
+        summary: `Roblox API returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const json = (await res.json()) as {
+      data?: Array<{ id: number; name: string; displayName: string }>;
+    };
+    const match = json.data?.[0];
+    if (!match) {
+      return {
+        id: "roblox",
+        platform: "Roblox",
+        category: "gaming",
+        status: "not_found",
+        profileUrl: fallbackUrl,
+        summary: "No Roblox account matches this exact username.",
+        verifiedVia: "public_api",
+      };
+    }
+    return {
+      id: "roblox",
+      platform: "Roblox",
+      category: "gaming",
+      status: "found",
+      profileUrl: `https://www.roblox.com/users/${match.id}/profile`,
+      summary: `Public Roblox profile (${match.displayName}).`,
+      displayName: match.displayName,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "roblox",
+      platform: "Roblox",
+      category: "gaming",
+      status: "unverified",
+      profileUrl: fallbackUrl,
+      summary: "Timed out checking Roblox Users API.",
+      verifiedVia: "public_api",
+    };
+  }
+}
+
+async function checkWikipediaHandle(handle: string): Promise<PlatformPresenceItem> {
+  const url = `https://en.wikipedia.org/wiki/User:${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout(
+      `https://en.wikipedia.org/w/api.php?action=query&list=users&ususers=${encodeURIComponent(
+        handle
+      )}&usprop=editcount|registration&format=json`
+    );
+    if (!res.ok) {
+      return {
+        id: "wikipedia",
+        platform: "Wikipedia",
+        category: "community",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Wikipedia API returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const json = (await res.json()) as {
+      query?: { users?: Array<{ name?: string; missing?: string; editcount?: number }> };
+    };
+    const user = json.query?.users?.[0];
+    if (!user || "missing" in user) {
+      return {
+        id: "wikipedia",
+        platform: "Wikipedia",
+        category: "community",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No English Wikipedia user account found.",
+        verifiedVia: "public_api",
+      };
+    }
+    return {
+      id: "wikipedia",
+      platform: "Wikipedia",
+      category: "community",
+      status: "found",
+      profileUrl: url,
+      summary: `Registered Wikipedia account (${user.editcount ?? 0} edits).`,
+      displayName: user.name,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "wikipedia",
+      platform: "Wikipedia",
+      category: "community",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Wikipedia API.",
+      verifiedVia: "public_api",
+    };
+  }
+}
+
+async function checkGravatarHandle(handle: string): Promise<PlatformPresenceItem> {
+  const url = `https://gravatar.com/${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout(`https://en.gravatar.com/${encodeURIComponent(handle)}.json`);
+    if (res.status === 404) {
+      return {
+        id: "gravatar-handle",
+        platform: "Gravatar",
+        category: "identity",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No Gravatar profile found for this handle.",
+        verifiedVia: "public_api",
+      };
+    }
+    if (!res.ok) {
+      return {
+        id: "gravatar-handle",
+        platform: "Gravatar",
+        category: "identity",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Gravatar returned HTTP ${res.status}.`,
+        verifiedVia: "public_api",
+      };
+    }
+    const json = (await res.json()) as {
+      entry?: Array<{ displayName?: string; thumbnailUrl?: string; profileUrl?: string }>;
+    };
+    const entry = json.entry?.[0];
+    return {
+      id: "gravatar-handle",
+      platform: "Gravatar",
+      category: "identity",
+      status: "found",
+      profileUrl: entry?.profileUrl ?? url,
+      summary: "Public Gravatar profile found.",
+      displayName: entry?.displayName ?? handle,
+      avatarUrl: entry?.thumbnailUrl,
+      verifiedVia: "public_api",
+    };
+  } catch {
+    return {
+      id: "gravatar-handle",
+      platform: "Gravatar",
+      category: "identity",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Gravatar API.",
+      verifiedVia: "public_api",
+    };
+  }
 }
 
 async function checkGithubHandle(handle: string): Promise<PlatformPresenceItem> {
@@ -414,7 +897,7 @@ async function checkHackerNewsHandle(handle: string): Promise<PlatformPresenceIt
         verifiedVia: "public_api",
       };
     }
-    const data = (await res.json()) as { id?: string; karma?: number; about?: string } | null;
+    const data = (await res.json()) as { id?: string; karma?: number } | null;
     if (!data || !data.id) {
       return {
         id: "hackernews",
@@ -614,22 +1097,15 @@ async function checkNpmMaintainer(handle: string): Promise<PlatformPresenceItem>
   }
 }
 
-function buildManualChecks(parsed: ParsedIdentifier): PlatformPresenceItem[] {
+function buildManualChecks(
+  parsed: ParsedIdentifier,
+  phoneAnalysis?: PhoneAnalysis
+): PlatformPresenceItem[] {
   const items: PlatformPresenceItem[] = [];
   const handle = parsed.candidateHandle;
 
   if (handle) {
     items.push(
-      {
-        id: "manual-linkedin",
-        platform: "LinkedIn",
-        category: "social",
-        status: "manual_only",
-        profileUrl: `https://www.linkedin.com/in/${encodeURIComponent(handle)}`,
-        summary:
-          "Requires signed-in browser inspection (LinkedIn restricts automated scraping).",
-        verifiedVia: "manual_link",
-      },
       {
         id: "manual-instagram",
         platform: "Instagram",
@@ -637,7 +1113,17 @@ function buildManualChecks(parsed: ParsedIdentifier): PlatformPresenceItem[] {
         status: "manual_only",
         profileUrl: `https://www.instagram.com/${encodeURIComponent(handle)}/`,
         summary:
-          "Requires manual browser check (Instagram blocks automated unauthenticated lookups).",
+          "Instagram requires a signed-in browser session (unauthenticated checks often show 'Sorry, this page isn't available' or a login wall).",
+        verifiedVia: "manual_link",
+      },
+      {
+        id: "manual-linkedin",
+        platform: "LinkedIn",
+        category: "social",
+        status: "manual_only",
+        profileUrl: `https://www.linkedin.com/in/${encodeURIComponent(handle)}`,
+        summary:
+          "Requires signed-in browser inspection (LinkedIn blocks automated profile scraping).",
         verifiedVia: "manual_link",
       },
       {
@@ -647,6 +1133,15 @@ function buildManualChecks(parsed: ParsedIdentifier): PlatformPresenceItem[] {
         status: "manual_only",
         profileUrl: `https://www.snapchat.com/add/${encodeURIComponent(handle)}`,
         summary: "Open directly in browser or Snapchat to inspect public profile status.",
+        verifiedVia: "manual_link",
+      },
+      {
+        id: "manual-youtube",
+        platform: "YouTube",
+        category: "social",
+        status: "manual_only",
+        profileUrl: `https://www.youtube.com/@${encodeURIComponent(handle)}`,
+        summary: `Check public YouTube channel @${handle}.`,
         verifiedVia: "manual_link",
       },
       {
@@ -674,6 +1169,35 @@ function buildManualChecks(parsed: ParsedIdentifier): PlatformPresenceItem[] {
   }
 
   if (parsed.kind === "phone") {
+    const cc = phoneAnalysis?.countryCode?.toLowerCase();
+    const national = phoneAnalysis?.nationalNumber;
+    const e164Digits = phoneAnalysis?.e164?.replace(/^\+/, "");
+
+    if (cc && national) {
+      items.push({
+        id: "manual-truecaller",
+        platform: "Truecaller Caller ID",
+        category: "identity",
+        status: "manual_only",
+        profileUrl: `https://www.truecaller.com/search/${cc}/${national}`,
+        summary:
+          "Open Truecaller in your browser (sign-in required) to view crowdsourced caller name & spam score.",
+        verifiedVia: "manual_link",
+      });
+    }
+
+    if (e164Digits) {
+      items.push({
+        id: "manual-whatsapp",
+        platform: "WhatsApp Check",
+        category: "social",
+        status: "manual_only",
+        profileUrl: `https://wa.me/${e164Digits}`,
+        summary: "Verify in WhatsApp whether this number has an active account.",
+        verifiedVia: "manual_link",
+      });
+    }
+
     items.push({
       id: "manual-search-phone",
       platform: "Web Search (Phone)",
@@ -705,17 +1229,22 @@ function buildRecommendations(
   if (emailAnalysis) {
     if (emailAnalysis.gravatar?.found) {
       recs.push(
-        "A public Gravatar profile is linked to this email hash, exposing your avatar/display name to any site supporting Gravatar."
+        "A public Gravatar profile is linked to this email hash, exposing your avatar and display name to any site supporting Gravatar."
+      );
+    }
+    if (emailAnalysis.openPgpKey?.found) {
+      recs.push(
+        "A verified OpenPGP public key is published for this email on keys.openpgp.org."
       );
     }
     if (emailAnalysis.githubPublicMatch?.found) {
       recs.push(
-        `This email is publicly indexed on GitHub (@${emailAnalysis.githubPublicMatch.username}). Enable GitHub's private noreply email if unintentional.`
+        `This email is publicly indexed on GitHub (@${emailAnalysis.githubPublicMatch.username} via ${emailAnalysis.githubPublicMatch.matchedVia?.replace("_", " ")}). Enable GitHub's private noreply email if unintentional.`
       );
     }
     if (emailAnalysis.breachCheck.status === "exposed") {
       recs.push(
-        "This email appeared in known breach datasets. Rotate reused passwords and enable hardware/app-based MFA."
+        `This email appeared in ${emailAnalysis.breachCheck.breaches.length} breach dataset(s). Rotate reused passwords and enable app/hardware MFA.`
       );
     }
     if (!emailAnalysis.hasDmarc && !emailAnalysis.isDisposable) {
@@ -733,13 +1262,13 @@ function buildRecommendations(
 
   if (parsed.kind === "social_url") {
     recs.push(
-      "For LinkedIn, Instagram, and Snapchat, download your official account data archive and run it in the Self-Audit tab to inspect private login IPs, connected apps, and exposed contact info locally."
+      "For LinkedIn, Instagram, and Snapchat, download your official account data archive and run it in the Self-Audit Archive tab to inspect private login IPs, connected apps, and exposed contact info locally."
     );
   }
 
   if (recs.length === 0) {
     recs.push(
-      "Minimal public developer/community footprint detected for this query. Run a Self-Audit export check to inspect private platform settings."
+      "Minimal open-API footprint detected for this query. Use the manual verification links or upload your platform export in Self-Audit Archive for deeper personal inspection."
     );
   }
 
@@ -748,41 +1277,63 @@ function buildRecommendations(
 
 export async function runFootprintScan(
   parsed: ParsedIdentifier,
-  options?: { hibpApiKey?: string; defaultCountry?: CountryCode }
+  options?: {
+    hibpApiKey?: string;
+    numverifyApiKey?: string;
+    defaultCountry?: CountryCode;
+  }
 ): Promise<FootprintScanResult> {
   const emailPromise =
     parsed.kind === "email" && parsed.emailDomain
       ? analyzeEmail(parsed.normalized, parsed.emailDomain, options?.hibpApiKey)
       : Promise.resolve(undefined);
 
-  const phoneAnalysis =
+  const phonePromise =
     parsed.kind === "phone"
-      ? analyzePhoneNumber(parsed.raw, options?.defaultCountry ?? "US")
-      : undefined;
+      ? analyzePhoneNumber(parsed.raw, options?.defaultCountry ?? "US", {
+          numverifyApiKey: options?.numverifyApiKey,
+        })
+      : Promise.resolve(undefined);
 
   const handle = parsed.candidateHandle;
   const platformPromise = handle
     ? Promise.all([
+        checkBlueskyHandle(handle),
+        checkMastodonHandle(handle),
+        checkRedditHandle(handle),
+        checkChessComHandle(handle),
+        checkRobloxHandle(handle),
+        checkWikipediaHandle(handle),
+        checkGravatarHandle(handle),
         checkGithubHandle(handle),
         checkGitlabHandle(handle),
         checkDevToHandle(handle),
         checkHackerNewsHandle(handle),
-        checkRedditHandle(handle),
         checkKeybaseHandle(handle),
         checkNpmMaintainer(handle),
       ])
     : Promise.resolve([]);
 
-  const [emailAnalysis, platforms] = await Promise.all([emailPromise, platformPromise]);
-  const manualChecks = buildManualChecks(parsed);
-  const recommendations = buildRecommendations(parsed, platforms, emailAnalysis);
+  const [emailAnalysis, phoneAnalysis, platforms] = await Promise.all([
+    emailPromise,
+    phonePromise,
+    platformPromise,
+  ]);
+
+  const sortedPlatforms = [...platforms].sort((a, b) => {
+    const order = { found: 0, unverified: 1, not_found: 2, manual_only: 3, configured_required: 4 };
+    return order[a.status] - order[b.status];
+  });
+
+  const manualChecks = buildManualChecks(parsed, phoneAnalysis);
+  const recommendations = buildRecommendations(parsed, sortedPlatforms, emailAnalysis);
 
   return {
     scannedAt: new Date().toISOString(),
     parsed,
     emailAnalysis,
     phoneAnalysis,
-    platforms,
+    platforms: sortedPlatforms,
     manualChecks,
     recommendations,
   };

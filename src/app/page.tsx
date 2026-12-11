@@ -19,6 +19,7 @@ export default function HomePage() {
   const [result, setResult] = useState<FootprintScanResult | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hibpApiKey, setHibpApiKey] = useState("");
+  const [numverifyApiKey, setNumverifyApiKey] = useState("");
   const [defaultCountry, setDefaultCountry] = useState("US");
 
   const runScan = async (overrideQuery?: string) => {
@@ -38,6 +39,7 @@ export default function HomePage() {
           query: target,
           defaultCountry,
           hibpApiKey: hibpApiKey.trim() || undefined,
+          numverifyApiKey: numverifyApiKey.trim() || undefined,
         }),
       });
       const data = (await response.json()) as FootprintScanResult & { error?: string };
@@ -121,7 +123,7 @@ export default function HomePage() {
                   Inspect any public identifier.
                 </h2>
                 <p className="max-w-2xl text-sm text-[var(--text-muted)]">
-                  Enter an email, phone number, username, or LinkedIn / Instagram / Snapchat handle to map public exposure and verify privacy posture.
+                  Enter an email, phone number, username, or LinkedIn / Instagram / Snapchat handle to map public exposure, SIM carrier metadata, breach history, and privacy posture.
                 </p>
               </div>
               <CommandSearchBar
@@ -142,6 +144,7 @@ export default function HomePage() {
               error={error}
               loading={loading}
               onPivotQuery={(q) => void runScan(q)}
+              onOpenSelfAudit={() => setActiveTab("audit")}
             />
           ) : (
             <SelfAuditWorkspace onScanIdentifier={(id) => void runScan(id)} />
@@ -154,6 +157,8 @@ export default function HomePage() {
         onClose={() => setSettingsOpen(false)}
         hibpApiKey={hibpApiKey}
         onHibpApiKeyChange={setHibpApiKey}
+        numverifyApiKey={numverifyApiKey}
+        onNumverifyApiKeyChange={setNumverifyApiKey}
         defaultCountry={defaultCountry}
         onDefaultCountryChange={setDefaultCountry}
       />

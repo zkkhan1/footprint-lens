@@ -6,12 +6,15 @@ import {
   Download,
   ExternalLink,
   Globe,
+  Info,
+  Lock,
   Mail,
   Phone,
   ShieldAlert,
   ShieldCheck,
   User,
 } from "lucide-react";
+import { useState } from "react";
 import type { CheckStatus, FootprintScanResult, PlatformPresenceItem } from "@/lib/footprint-types";
 import { downloadTextFile, scanResultToMarkdown } from "@/lib/report-export";
 
@@ -20,6 +23,7 @@ interface ScanWorkspaceProps {
   error: string | null;
   loading: boolean;
   onPivotQuery: (query: string) => void;
+  onOpenSelfAudit: () => void;
 }
 
 const STATUS_BADGE: Record<CheckStatus, { label: string; classes: string }> = {
@@ -36,7 +40,7 @@ const STATUS_BADGE: Record<CheckStatus, { label: string; classes: string }> = {
     classes: "bg-amber-500/12 text-amber-600 dark:text-amber-400 border-amber-500/20",
   },
   manual_only: {
-    label: "Manual Check",
+    label: "Open Link",
     classes: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20",
   },
   configured_required: {
@@ -94,7 +98,10 @@ export function ScanWorkspace({
   error,
   loading,
   onPivotQuery,
+  onOpenSelfAudit,
 }: ScanWorkspaceProps) {
+  const [showAllPlatforms, setShowAllPlatforms] = useState(true);
+
   if (error) {
     return (
       <div className="studio-card flex items-start gap-3 rounded-2xl border-rose-500/30 p-4 text-sm">
@@ -124,21 +131,21 @@ export function ScanWorkspace({
           <Mail className="h-5 w-5 text-indigo-500" />
           <h3 className="text-sm font-medium">Email Exposure</h3>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            Inspects MX/mail provider, SPF/DMARC posture, disposable domain status, Gravatar, and public GitHub matches.
+            Checks free breach datasets (XposedOrNot), MX/SPF/DMARC, Gravatar, OpenPGP keys, and GitHub profile/commit matches.
           </p>
         </div>
         <div className="studio-card space-y-2 rounded-2xl p-5">
           <Phone className="h-5 w-5 text-sky-500" />
-          <h3 className="text-sm font-medium">Phone Metadata</h3>
+          <h3 className="text-sm font-medium">Phone &amp; SIM Metadata</h3>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            Normalizes E.164/national formats, country codes, and line-type classification via ITU numbering plans.
+            Extracts original SIM carrier, region/city, timezone, line type, E.164 format, plus Truecaller &amp; WhatsApp links.
           </p>
         </div>
         <div className="studio-card space-y-2 rounded-2xl p-5">
           <User className="h-5 w-5 text-emerald-500" />
-          <h3 className="text-sm font-medium">Handle &amp; Social Pivot</h3>
+          <h3 className="text-sm font-medium">Cross-Platform Handles</h3>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            Extracts handles from LinkedIn, Instagram, or Snapchat links and checks open public APIs plus manual links.
+            Checks 13 open social, gaming, and developer APIs (Bluesky, Mastodon, Reddit, Chess.com, Roblox, GitHub, etc.).
           </p>
         </div>
       </div>
@@ -146,6 +153,14 @@ export function ScanWorkspace({
   }
 
   const foundCount = result.platforms.filter((p) => p.status === "found").length;
+  const visiblePlatforms =
+    !showAllPlatforms && foundCount > 0
+      ? result.platforms.filter((p) => p.status === "found")
+      : result.platforms;
+
+  const isSocialUrl =
+    result.parsed.kind === "social_url" &&
+    ["instagram", "linkedin", "snapchat"].includes(result.parsed.sourcePlatform);
 
   return (
     <div className="space-y-6">
@@ -158,7 +173,7 @@ export function ScanWorkspace({
             </span>
             <span className="text-xs text-[var(--text-muted)]">
               {foundCount} public hit{foundCount === 1 ? "" : "s"} ·{" "}
-              {result.manualChecks.length} manual check
+              {result.manualChecks.length} direct link
               {result.manualChecks.length === 1 ? "" : "s"}
             </span>
           </div>
@@ -199,13 +214,52 @@ export function ScanWorkspace({
         </div>
       </div>
 
+      {/* Social Platform Note for IG/LinkedIn/Snapchat */}
+      {isSocialUrl && (
+        <section className="studio-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
+          <div className="flex max-w-2xl items-start gap-3">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold capitalize">
+                {result.parsed.sourcePlatform} Profile Handling
+              </p>
+              <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                {result.parsed.sourcePlatform.charAt(0).toUpperCase() +
+                  result.parsed.sourcePlatform.slice(1)}{" "}
+                requires a signed-in browser session and blocks automated server lookups (often showing &ldquo;Sorry, this page isn&apos;t available&rdquo; when logged out). Below we checked handle reuse for{" "}
+                <code className="font-mono-code">@{result.parsed.candidateHandle}</code> across 13 open public APIs—and you can open the profile logged-in or audit your official data export locally.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={result.parsed.normalized}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--text-primary)] px-3.5 py-2 text-xs font-medium text-[var(--bg-canvas)] transition hover:opacity-90"
+            >
+              Open {result.parsed.sourcePlatform}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <button
+              type="button"
+              onClick={onOpenSelfAudit}
+              className="studio-subtle inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:opacity-80"
+            >
+              <Lock className="h-3.5 w-3.5 text-emerald-500" />
+              Audit Export
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Email Signals */}
       {result.emailAnalysis && (
         <section className="studio-card space-y-4 rounded-2xl p-5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Mail className="h-4 w-4 text-indigo-500" />
-              <h2 className="text-sm font-semibold">Email Domain &amp; Identity Signals</h2>
+              <h2 className="text-sm font-semibold">Email Exposure &amp; Identity Signals</h2>
             </div>
             {result.parsed.candidateHandle && (
               <button
@@ -213,7 +267,7 @@ export function ScanWorkspace({
                 onClick={() => onPivotQuery(result.parsed.candidateHandle!)}
                 className="font-mono-code studio-subtle rounded-lg px-2.5 py-1 text-[11px] text-indigo-600 transition hover:border-indigo-500/40 dark:text-indigo-400"
               >
-                Pivot handle @{result.parsed.candidateHandle}
+                Scan handle @{result.parsed.candidateHandle}
               </button>
             )}
           </div>
@@ -228,12 +282,6 @@ export function ScanWorkspace({
               <p className="font-mono-code mt-1 text-xs font-medium">
                 SPF: {result.emailAnalysis.hasSpf ? "Yes" : "No"} · DMARC:{" "}
                 {result.emailAnalysis.hasDmarc ? "Yes" : "No"}
-              </p>
-            </div>
-            <div className="studio-subtle rounded-xl p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Disposable Address</p>
-              <p className="mt-1 text-xs font-medium">
-                {result.emailAnalysis.isDisposable ? "Yes (Temporary)" : "No"}
               </p>
             </div>
             <div className="studio-subtle rounded-xl p-3">
@@ -253,6 +301,23 @@ export function ScanWorkspace({
                 )}
               </p>
             </div>
+            <div className="studio-subtle rounded-xl p-3">
+              <p className="text-[11px] text-[var(--text-muted)]">OpenPGP Public Key</p>
+              <p className="mt-1 text-xs font-medium">
+                {result.emailAnalysis.openPgpKey?.found ? (
+                  <a
+                    href={result.emailAnalysis.openPgpKey.lookupUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-600 underline dark:text-emerald-400"
+                  >
+                    Verified key published
+                  </a>
+                ) : (
+                  "None on keys.openpgp.org"
+                )}
+              </p>
+            </div>
           </div>
 
           {result.emailAnalysis.githubPublicMatch?.found && (
@@ -260,7 +325,8 @@ export function ScanWorkspace({
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                 <span className="text-xs">
-                  Public GitHub match:{" "}
+                  GitHub match ({result.emailAnalysis.githubPublicMatch.matchedVia?.replace("_", " ")}
+                  ):{" "}
                   <strong className="font-mono-code">
                     @{result.emailAnalysis.githubPublicMatch.username}
                   </strong>
@@ -277,20 +343,40 @@ export function ScanWorkspace({
             </div>
           )}
 
-          <div className="studio-subtle flex items-start gap-2.5 rounded-xl p-3">
-            {result.emailAnalysis.breachCheck.status === "exposed" ? (
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
-            ) : (
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-            )}
-            <div className="space-y-1">
-              <p className="text-xs font-medium">
-                Breach Check ({result.emailAnalysis.breachCheck.status.replace("_", " ")})
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                {result.emailAnalysis.breachCheck.note}
-              </p>
+          {/* Breach Exposure Card */}
+          <div className="studio-subtle space-y-2.5 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {result.emailAnalysis.breachCheck.status === "exposed" ? (
+                  <ShieldAlert className="h-4 w-4 text-rose-500" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                )}
+                <span className="text-xs font-semibold">
+                  Breach Exposure ({result.emailAnalysis.breachCheck.source})
+                </span>
+              </div>
+              <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
+                {result.emailAnalysis.breachCheck.status}
+              </span>
             </div>
+            <p className="text-xs text-[var(--text-muted)]">
+              {result.emailAnalysis.breachCheck.note}
+            </p>
+            {result.emailAnalysis.breachCheck.breaches.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {result.emailAnalysis.breachCheck.breaches.map((b, i) => (
+                  <span
+                    key={`${b.name}-${i}`}
+                    title={b.dataClasses.join(", ") || b.domain || b.name}
+                    className="font-mono-code rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-600 dark:text-rose-400"
+                  >
+                    {b.name}
+                    {b.breachDate ? ` (${b.breachDate.slice(0, 4)})` : ""}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -298,50 +384,110 @@ export function ScanWorkspace({
       {/* Phone Metadata */}
       {result.phoneAnalysis && (
         <section className="studio-card space-y-4 rounded-2xl p-5">
-          <div className="flex items-center gap-2">
-            <Phone className="h-4 w-4 text-sky-500" />
-            <h2 className="text-sm font-semibold">Phone Number Metadata</h2>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Phone className="h-4 w-4 text-sky-500" />
+              <h2 className="text-sm font-semibold">Phone, SIM Carrier &amp; Region Metadata</h2>
+            </div>
+            {result.phoneAnalysis.carrierSource && (
+              <span className="font-mono-code studio-subtle rounded-lg px-2 py-0.5 text-[10px] text-[var(--text-muted)]">
+                {result.phoneAnalysis.carrierSource === "numverify_live"
+                  ? "Live Numverify"
+                  : "Offline Prefix DB"}
+              </span>
+            )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="studio-subtle rounded-xl p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Validation</p>
+              <p className="text-[11px] text-[var(--text-muted)]">SIM / Telecom Carrier</p>
+              <p className="mt-1 text-xs font-semibold">
+                {result.phoneAnalysis.carrier ?? "Not listed in prefix DB"}
+              </p>
+            </div>
+            <div className="studio-subtle rounded-xl p-3">
+              <p className="text-[11px] text-[var(--text-muted)]">Region / Location</p>
               <p className="mt-1 text-xs font-medium">
-                {result.phoneAnalysis.isValid ? "Valid E.164 Number" : "Unverified / Invalid"}
+                {result.phoneAnalysis.regionLocation ??
+                  result.phoneAnalysis.countryCode ??
+                  "Unknown"}
               </p>
             </div>
             <div className="studio-subtle rounded-xl p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">E.164 Format</p>
+              <p className="text-[11px] text-[var(--text-muted)]">Line Type &amp; Validation</p>
+              <p className="mt-1 text-xs font-medium">
+                {result.phoneAnalysis.lineType ?? "Unknown"} ·{" "}
+                {result.phoneAnalysis.isValid ? "Valid" : "Unverified"}
+              </p>
+            </div>
+            <div className="studio-subtle rounded-xl p-3">
+              <p className="text-[11px] text-[var(--text-muted)]">E.164 / International</p>
               <p className="font-mono-code mt-1 text-xs font-medium">
-                {result.phoneAnalysis.e164 ?? "—"}
+                {result.phoneAnalysis.international ?? result.phoneAnalysis.e164 ?? "—"}
               </p>
             </div>
             <div className="studio-subtle rounded-xl p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Country / Code</p>
+              <p className="text-[11px] text-[var(--text-muted)]">Country / Calling Code</p>
               <p className="font-mono-code mt-1 text-xs font-medium">
                 {result.phoneAnalysis.countryCode ?? "—"} ({result.phoneAnalysis.callingCode ?? "—"})
               </p>
             </div>
             <div className="studio-subtle rounded-xl p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Line Type</p>
-              <p className="mt-1 text-xs font-medium">{result.phoneAnalysis.lineType ?? "Unknown"}</p>
+              <p className="text-[11px] text-[var(--text-muted)]">Timezones</p>
+              <p className="font-mono-code mt-1 truncate text-xs font-medium">
+                {result.phoneAnalysis.timezones?.join(", ") ?? "—"}
+              </p>
             </div>
           </div>
-          <p className="text-xs text-[var(--text-muted)]">{result.phoneAnalysis.note}</p>
+
+          <div className="studio-subtle space-y-1 rounded-xl p-3 text-xs text-[var(--text-muted)]">
+            <p>{result.phoneAnalysis.note}</p>
+            <p>{result.phoneAnalysis.callerNameNote}</p>
+          </div>
         </section>
       )}
 
       {/* Public Platform Matrix */}
       {result.platforms.length > 0 && (
         <section className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-semibold">Open Public Platform Checks</h2>
-            <span className="text-xs text-[var(--text-muted)]">
-              Verified via public APIs &amp; endpoints
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-sm font-semibold">
+                Open Public Platform Checks ({foundCount} found / {result.platforms.length} checked)
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Verified via official public JSON APIs &amp; endpoints
+              </p>
+            </div>
+            {foundCount > 0 && (
+              <div className="studio-card inline-flex rounded-xl p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setShowAllPlatforms(true)}
+                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                    showAllPlatforms
+                      ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  All ({result.platforms.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAllPlatforms(false)}
+                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                    !showAllPlatforms
+                      ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  Found Only ({foundCount})
+                </button>
+              </div>
+            )}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            {result.platforms.map((item) => (
+            {visiblePlatforms.map((item) => (
               <PlatformCard key={item.id} item={item} />
             ))}
           </div>
@@ -352,9 +498,9 @@ export function ScanWorkspace({
       {result.manualChecks.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-semibold">Manual Platform Verification</h2>
+            <h2 className="text-sm font-semibold">Direct Browser Verification</h2>
             <span className="text-xs text-[var(--text-muted)]">
-              Direct links (no automated login-bypass scraping)
+              Login-gated &amp; search portals
             </span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

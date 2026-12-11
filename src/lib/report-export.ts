@@ -27,11 +27,13 @@ export function scanResultToMarkdown(result: FootprintScanResult): string {
   if (result.phoneAnalysis) {
     const p = result.phoneAnalysis;
     lines.push(
-      `## Phone Metadata`,
+      `## Phone & SIM Metadata`,
       `- **Valid**: ${p.isValid ? "Yes" : "No"}`,
       `- **E.164**: ${p.e164 ?? "N/A"}`,
-      `- **Country / Code**: ${p.countryCode ?? "Unknown"} (${p.callingCode ?? "N/A"})`,
+      `- **SIM / Carrier**: ${p.carrier ?? "Unknown"}`,
+      `- **Region**: ${p.regionLocation ?? p.countryCode ?? "Unknown"} (${p.callingCode ?? "N/A"})`,
       `- **Line Type**: ${p.lineType ?? "Unknown"}`,
+      `- **Timezones**: ${p.timezones?.join(", ") ?? "N/A"}`,
       ``
     );
   }

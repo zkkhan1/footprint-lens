@@ -29,16 +29,22 @@ test("parseIdentifierInput detects LinkedIn, Instagram, and Snapchat inputs", ()
   assert.equal(snap.candidateHandle, "teamsnapchat");
 });
 
-test("parseIdentifierInput and analyzePhoneNumber parse international numbers", () => {
+test("analyzePhoneNumber extracts carrier, region, and timezones offline", async () => {
   const parsed = parseIdentifierInput("+1 (415) 555-0199");
   assert.equal(parsed.kind, "phone");
   assert.equal(parsed.normalized, "+14155550199");
 
-  const meta = analyzePhoneNumber("+1 (650) 253-0000");
-  assert.equal(meta.isValid, true);
-  assert.equal(meta.countryCode, "US");
-  assert.equal(meta.callingCode, "+1");
-  assert.equal(meta.e164, "+16502530000");
+  const usMeta = await analyzePhoneNumber("+1 (650) 253-0000");
+  assert.equal(usMeta.isValid, true);
+  assert.equal(usMeta.countryCode, "US");
+  assert.equal(usMeta.regionLocation, "Mountain View, CA");
+  assert.ok(usMeta.timezones?.includes("America/Los_Angeles"));
+
+  const inMeta = await analyzePhoneNumber("+91 98200 00000");
+  assert.equal(inMeta.isValid, true);
+  assert.equal(inMeta.countryCode, "IN");
+  assert.equal(inMeta.carrier, "Vodafone");
+  assert.equal(inMeta.carrierSource, "offline_prefix");
 });
 
 test("analyzeDataExports extracts identifiers and builds privacy checklist", () => {

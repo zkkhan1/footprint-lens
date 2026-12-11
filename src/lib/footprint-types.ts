@@ -33,7 +33,7 @@ export type CheckStatus =
 export interface PlatformPresenceItem {
   id: string;
   platform: string;
-  category: "developer" | "community" | "identity" | "social" | "search";
+  category: "developer" | "community" | "identity" | "social" | "gaming" | "search";
   status: CheckStatus;
   profileUrl: string;
   summary: string;
@@ -58,19 +58,26 @@ export interface EmailAnalysis {
     profileUrl?: string;
     avatarUrl?: string;
     displayName?: string;
+    linkedAccounts?: Array<{ shortname: string; url: string }>;
+  };
+  openPgpKey?: {
+    found: boolean;
+    lookupUrl: string;
   };
   githubPublicMatch?: {
     found: boolean;
     username?: string;
     profileUrl?: string;
     avatarUrl?: string;
+    matchedVia?: "profile" | "commit_history";
   };
   breachCheck: {
     status: "configured_required" | "clean" | "exposed" | "unverified";
+    source: "XposedOrNot (Free)" | "Have I Been Pwned" | "None";
     breaches: Array<{
       name: string;
-      domain: string;
-      breachDate: string;
+      domain?: string;
+      breachDate?: string;
       dataClasses: string[];
     }>;
     note: string;
@@ -84,9 +91,15 @@ export interface PhoneAnalysis {
   e164?: string;
   international?: string;
   national?: string;
+  nationalNumber?: string;
   countryCode?: string;
   callingCode?: string;
   lineType?: string;
+  carrier?: string;
+  carrierSource?: "offline_prefix" | "numverify_live";
+  regionLocation?: string;
+  timezones?: string[];
+  callerNameNote: string;
   note: string;
 }
 
