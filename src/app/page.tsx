@@ -1,7 +1,7 @@
 "use client";
 
 import { Lock, Radar, Settings2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CommandSearchBar } from "@/components/CommandSearchBar";
 import { ScanWorkspace } from "@/components/ScanWorkspace";
 import { SelfAuditWorkspace } from "@/components/SelfAuditWorkspace";
@@ -10,6 +10,20 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import type { FootprintScanResult } from "@/lib/footprint-types";
 
 type ActiveTab = "scanner" | "audit";
+
+function detectCountryFromBrowser(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
+    if (tz === "Europe/London") return "GB";
+    if (tz === "Europe/Berlin") return "DE";
+    if (tz.startsWith("Australia/")) return "AU";
+    if (tz === "America/Toronto" || tz === "America/Vancouver") return "CA";
+  } catch {
+    // ignore
+  }
+  return "US";
+}
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("scanner");
@@ -20,7 +34,12 @@ export default function HomePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hibpApiKey, setHibpApiKey] = useState("");
   const [numverifyApiKey, setNumverifyApiKey] = useState("");
+  const [emailrepApiKey, setEmailrepApiKey] = useState("");
   const [defaultCountry, setDefaultCountry] = useState("US");
+
+  useEffect(() => {
+    setDefaultCountry(detectCountryFromBrowser());
+  }, []);
 
   const runScan = async (overrideQuery?: string) => {
     const target = (overrideQuery ?? query).trim();
@@ -40,6 +59,7 @@ export default function HomePage() {
           defaultCountry,
           hibpApiKey: hibpApiKey.trim() || undefined,
           numverifyApiKey: numverifyApiKey.trim() || undefined,
+          emailrepApiKey: emailrepApiKey.trim() || undefined,
         }),
       });
       const data = (await response.json()) as FootprintScanResult & { error?: string };
@@ -105,10 +125,13 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Open workspace settings"
-              className="studio-card inline-flex h-9 w-9 items-center justify-center rounded-xl transition hover:opacity-80"
+              title="Region & API settings"
+              className="studio-card inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition hover:opacity-80"
             >
               <Settings2 className="h-4 w-4" />
+              <span className="font-mono-code hidden text-[11px] sm:inline">
+                {defaultCountry}
+              </span>
             </button>
             <ThemeToggle />
           </div>
@@ -123,7 +146,7 @@ export default function HomePage() {
                   Inspect any public identifier.
                 </h2>
                 <p className="max-w-2xl text-sm text-[var(--text-muted)]">
-                  Enter an email, phone number, username, or LinkedIn / Instagram / Snapchat handle to map public exposure, SIM carrier metadata, breach history, and privacy posture.
+                  Enter an email, phone number, username, or LinkedIn / Instagram / Snapchat handle to inspect breach history, SIM carrier &amp; circle metadata, and cross-platform presence.
                 </p>
               </div>
               <CommandSearchBar
@@ -159,6 +182,8 @@ export default function HomePage() {
         onHibpApiKeyChange={setHibpApiKey}
         numverifyApiKey={numverifyApiKey}
         onNumverifyApiKeyChange={setNumverifyApiKey}
+        emailrepApiKey={emailrepApiKey}
+        onEmailrepApiKeyChange={setEmailrepApiKey}
         defaultCountry={defaultCountry}
         onDefaultCountryChange={setDefaultCountry}
       />

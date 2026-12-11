@@ -43,8 +43,14 @@ test("analyzePhoneNumber extracts carrier, region, and timezones offline", async
   const inMeta = await analyzePhoneNumber("+91 98200 00000");
   assert.equal(inMeta.isValid, true);
   assert.equal(inMeta.countryCode, "IN");
-  assert.equal(inMeta.carrier, "Vodafone");
+  assert.equal(inMeta.carrier, "Vodafone Idea");
+  assert.equal(inMeta.regionLocation, "Maharashtra & Goa Telecom Circle (India)");
   assert.equal(inMeta.carrierSource, "offline_prefix");
+
+  const localIn = await analyzePhoneNumber("9910123456", "IN");
+  assert.equal(localIn.isValid, true);
+  assert.equal(localIn.carrier, "Airtel");
+  assert.equal(localIn.regionLocation, "Delhi Telecom Circle (India)");
 });
 
 test("analyzeDataExports extracts identifiers and builds privacy checklist", () => {

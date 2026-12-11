@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, Phone, ShieldCheck, X } from "lucide-react";
+import { KeyRound, Mail, Phone, ShieldCheck, X } from "lucide-react";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -9,13 +9,15 @@ interface SettingsDrawerProps {
   onHibpApiKeyChange: (value: string) => void;
   numverifyApiKey: string;
   onNumverifyApiKeyChange: (value: string) => void;
+  emailrepApiKey: string;
+  onEmailrepApiKeyChange: (value: string) => void;
   defaultCountry: string;
   onDefaultCountryChange: (value: string) => void;
 }
 
 const COUNTRY_OPTIONS = [
-  { code: "US", label: "United States (+1)" },
   { code: "IN", label: "India (+91)" },
+  { code: "US", label: "United States (+1)" },
   { code: "GB", label: "United Kingdom (+44)" },
   { code: "CA", label: "Canada (+1)" },
   { code: "AU", label: "Australia (+61)" },
@@ -29,6 +31,8 @@ export function SettingsDrawer({
   onHibpApiKeyChange,
   numverifyApiKey,
   onNumverifyApiKeyChange,
+  emailrepApiKey,
+  onEmailrepApiKeyChange,
   defaultCountry,
   onDefaultCountryChange,
 }: SettingsDrawerProps) {
@@ -42,7 +46,7 @@ export function SettingsDrawer({
             <div>
               <h2 className="text-base font-semibold">Workspace Settings</h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Optional API keys &amp; regional defaults stored only in memory.
+                Auto-detected region &amp; optional API keys (kept in memory only).
               </p>
             </div>
             <button
@@ -71,7 +75,7 @@ export function SettingsDrawer({
               ))}
             </select>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Used when a phone number is entered without an explicit +country code.
+              Auto-detected from your browser timezone when you open the app. Used when no +country code is typed.
             </p>
           </div>
 
@@ -88,7 +92,24 @@ export function SettingsDrawer({
               className="font-mono-code studio-subtle w-full rounded-xl px-3 py-2 text-xs outline-none"
             />
             <p className="text-[11px] text-[var(--text-muted)]">
-              Offline SIM/carrier prefix &amp; region metadata already work without a key. Add a free Numverify key to also check ported operators.
+              Offline SIM operator &amp; telecom circle already work without a key. Add a Numverify key to check ported (MNP) operators.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+              <Mail className="h-3.5 w-3.5 text-emerald-500" />
+              EmailRep.io API Key (Optional)
+            </label>
+            <input
+              type="password"
+              value={emailrepApiKey}
+              onChange={(e) => onEmailrepApiKeyChange(e.target.value)}
+              placeholder="Paste EmailRep key to list associated social profiles"
+              className="font-mono-code studio-subtle w-full rounded-xl px-3 py-2 text-xs outline-none"
+            />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Enriches email scans with registered social profile hints (LinkedIn, Spotify, Twitter, etc.) and reputation telemetry.
             </p>
           </div>
 
@@ -105,7 +126,7 @@ export function SettingsDrawer({
               className="font-mono-code studio-subtle w-full rounded-xl px-3 py-2 text-xs outline-none"
             />
             <p className="text-[11px] text-[var(--text-muted)]">
-              Free XposedOrNot breach checks run automatically without a key. Add an HIBP key if you have one.
+              Free XposedOrNot breach analytics run automatically without a key.
             </p>
           </div>
 
@@ -115,7 +136,7 @@ export function SettingsDrawer({
               Privacy &amp; Ethics Boundaries
             </div>
             <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-              Footprint Lens checks open public APIs, DNS/MX records, offline ITU carrier/geo metadata, and local user-exported archives. It never scrapes login-gated databases like Truecaller, Instagram, LinkedIn, or Snapchat.
+              Footprint Lens checks open public APIs, DNS/MX records, offline carrier/circle prefix tables, and local user-exported archives. It never scrapes login-gated databases like Truecaller, Instagram, LinkedIn, or Snapchat.
             </p>
           </div>
         </div>

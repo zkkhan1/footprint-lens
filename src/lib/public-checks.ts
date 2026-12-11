@@ -171,7 +171,7 @@ async function checkGithubByEmail(email: string): Promise<EmailAnalysis["githubP
 async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachCheck"]> {
   try {
     const res = await fetchWithTimeout(
-      `https://api.xposedornot.com/v1/check-email/${encodeURIComponent(email)}?details=true`
+      `https://api.xposedornot.com/v1/breach-analytics?email=${encodeURIComponent(email)}`
     );
 
     if (res.status === 404) {
@@ -194,13 +194,18 @@ async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachChe
 
     const data = (await res.json()) as {
       Error?: string;
-      breaches?: string[][];
+      BreachesSummary?: { site?: string };
+      PastesSummary?: { cnt?: number };
+      BreachMetrics?: {
+        risk?: Array<{ risk_label?: string; risk_score?: number }>;
+      };
       ExposedBreaches?: {
         breaches_details?: Array<{
           breach?: string;
           domain?: string;
           xposed_date?: string;
           xposed_data?: string;
+          industry?: string;
         }>;
       };
     };
@@ -214,12 +219,16 @@ async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachChe
       };
     }
 
+    const risk = data.BreachMetrics?.risk?.[0];
+    const pasteCount = data.PastesSummary?.cnt ?? 0;
     const detailed = data.ExposedBreaches?.breaches_details ?? [];
+
     if (detailed.length > 0) {
       const breaches = detailed.map((b) => ({
         name: b.breach ?? "Unknown Breach",
         domain: b.domain,
         breachDate: b.xposed_date,
+        industry: b.industry,
         dataClasses: (b.xposed_data ?? "")
           .split(/[;,]/)
           .map((s) => s.trim())
@@ -228,24 +237,34 @@ async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachChe
       return {
         status: "exposed",
         source: "XposedOrNot (Free)",
+        riskLabel: risk?.risk_label,
+        riskScore: risk?.risk_score,
+        pasteCount,
         breaches,
-        note: `Found in ${breaches.length} public breach dataset(s) via XposedOrNot.`,
+        note: `Found in ${breaches.length} public breach dataset(s) via XposedOrNot${risk?.risk_label ? ` (Risk: ${risk.risk_label})` : ""}.`,
       };
     }
 
-    const flatNames = (data.breaches ?? []).flat().filter(Boolean);
-    if (flatNames.length > 0) {
+    const summarySites = (data.BreachesSummary?.site ?? "")
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (summarySites.length > 0) {
       return {
         status: "exposed",
         source: "XposedOrNot (Free)",
-        breaches: flatNames.map((name) => ({ name, dataClasses: [] })),
-        note: `Found in ${flatNames.length} public breach dataset(s) via XposedOrNot.`,
+        riskLabel: risk?.risk_label,
+        riskScore: risk?.risk_score,
+        pasteCount,
+        breaches: summarySites.map((name) => ({ name, dataClasses: [] })),
+        note: `Found in ${summarySites.length} public breach dataset(s) via XposedOrNot.`,
       };
     }
 
     return {
       status: "clean",
       source: "XposedOrNot (Free)",
+      pasteCount,
       breaches: [],
       note: "No breaches returned by XposedOrNot for this email.",
     };
@@ -255,6 +274,61 @@ async function checkXposedOrNot(email: string): Promise<EmailAnalysis["breachChe
       source: "XposedOrNot (Free)",
       breaches: [],
       note: "Could not reach XposedOrNot breach API within timeout.",
+    };
+  }
+}
+
+async function checkEmailRep(
+  email: string,
+  emailrepApiKey?: string
+): Promise<EmailAnalysis["emailRep"]> {
+  const key = emailrepApiKey?.trim() || process.env.EMAILREP_API_KEY?.trim();
+  if (!key) {
+    return {
+      configured: false,
+      note: "Optional: add an EmailRep.io key in Settings to enrich social profiles & reputation.",
+    };
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://emailrep.io/${encodeURIComponent(email)}`,
+      {
+        headers: {
+          Key: key,
+          "User-Agent": "FootprintLens/0.2",
+        },
+      }
+    );
+    if (!res.ok) {
+      return {
+        configured: true,
+        note: `EmailRep returned HTTP ${res.status}.`,
+      };
+    }
+    const data = (await res.json()) as {
+      reputation?: string;
+      suspicious?: boolean;
+      references?: number;
+      details?: {
+        first_seen?: string;
+        last_seen?: string;
+        profiles?: string[];
+      };
+    };
+    return {
+      configured: true,
+      reputation: data.reputation,
+      suspicious: data.suspicious,
+      references: data.references,
+      firstSeen: data.details?.first_seen,
+      lastSeen: data.details?.last_seen,
+      profiles: data.details?.profiles ?? [],
+    };
+  } catch {
+    return {
+      configured: true,
+      note: "Timed out querying EmailRep.io.",
     };
   }
 }
@@ -320,18 +394,28 @@ async function checkHibpBreaches(
 export async function analyzeEmail(
   email: string,
   domain: string,
-  hibpApiKey?: string
+  hibpApiKey?: string,
+  emailrepApiKey?: string
 ): Promise<EmailAnalysis> {
-  const [mxRes, txtRes, dmarcRes, gravatar, openPgpKey, githubMatch, breachCheck] =
-    await Promise.all([
-      dns.resolveMx(domain).catch(() => []),
-      dns.resolveTxt(domain).catch(() => []),
-      dns.resolveTxt(`_dmarc.${domain}`).catch(() => []),
-      checkGravatarByEmail(email),
-      checkOpenPgpByEmail(email),
-      checkGithubByEmail(email),
-      checkHibpBreaches(email, hibpApiKey),
-    ]);
+  const [
+    mxRes,
+    txtRes,
+    dmarcRes,
+    gravatar,
+    openPgpKey,
+    githubMatch,
+    breachCheck,
+    emailRep,
+  ] = await Promise.all([
+    dns.resolveMx(domain).catch(() => []),
+    dns.resolveTxt(domain).catch(() => []),
+    dns.resolveTxt(`_dmarc.${domain}`).catch(() => []),
+    checkGravatarByEmail(email),
+    checkOpenPgpByEmail(email),
+    checkGithubByEmail(email),
+    checkHibpBreaches(email, hibpApiKey),
+    checkEmailRep(email, emailrepApiKey),
+  ]);
 
   const sortedMx = [...mxRes].sort((a, b) => a.priority - b.priority);
   const flatTxt = txtRes.map((parts) => parts.join("")).join(" ").toLowerCase();
@@ -349,7 +433,121 @@ export async function analyzeEmail(
     openPgpKey,
     githubPublicMatch: githubMatch,
     breachCheck,
+    emailRep,
   };
+}
+
+async function checkTelegramHandle(handle: string): Promise<PlatformPresenceItem> {
+  const url = `https://t.me/${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; FootprintLens/0.2)",
+        Accept: "text/html",
+      },
+    });
+    if (!res.ok) {
+      return {
+        id: "telegram",
+        platform: "Telegram",
+        category: "social",
+        status: "unverified",
+        profileUrl: url,
+        summary: `Telegram returned HTTP ${res.status}.`,
+        verifiedVia: "public_endpoint",
+      };
+    }
+    const html = await res.text();
+    const titleMatch = html.match(
+      /<div class="tgme_page_title"[^>]*>\s*<span[^>]*>([\s\S]*?)<\/span>/i
+    );
+    if (!titleMatch) {
+      return {
+        id: "telegram",
+        platform: "Telegram",
+        category: "social",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No public Telegram user or channel found.",
+        verifiedVia: "public_endpoint",
+      };
+    }
+    const displayName = titleMatch[1].replace(/<[^>]+>/g, "").trim() || handle;
+    return {
+      id: "telegram",
+      platform: "Telegram",
+      category: "social",
+      status: "found",
+      profileUrl: url,
+      summary: `Public Telegram profile/channel (${displayName}).`,
+      displayName,
+      verifiedVia: "public_endpoint",
+    };
+  } catch {
+    return {
+      id: "telegram",
+      platform: "Telegram",
+      category: "social",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking t.me public preview.",
+      verifiedVia: "public_endpoint",
+    };
+  }
+}
+
+async function checkLinktreeHandle(handle: string): Promise<PlatformPresenceItem> {
+  const url = `https://linktr.ee/${encodeURIComponent(handle)}`;
+  try {
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        Accept: "text/html",
+      },
+    });
+    if (res.status === 404) {
+      return {
+        id: "linktree",
+        platform: "Linktree",
+        category: "identity",
+        status: "not_found",
+        profileUrl: url,
+        summary: "No Linktree bio page found.",
+        verifiedVia: "public_endpoint",
+      };
+    }
+    if (res.status === 200) {
+      return {
+        id: "linktree",
+        platform: "Linktree",
+        category: "identity",
+        status: "found",
+        profileUrl: url,
+        summary: "Public Linktree hub found (often links Instagram/LinkedIn/YouTube).",
+        verifiedVia: "public_endpoint",
+      };
+    }
+    return {
+      id: "linktree",
+      platform: "Linktree",
+      category: "identity",
+      status: "unverified",
+      profileUrl: url,
+      summary: `Linktree returned HTTP ${res.status}.`,
+      verifiedVia: "public_endpoint",
+    };
+  } catch {
+    return {
+      id: "linktree",
+      platform: "Linktree",
+      category: "identity",
+      status: "unverified",
+      profileUrl: url,
+      summary: "Timed out checking Linktree.",
+      verifiedVia: "public_endpoint",
+    };
+  }
 }
 
 async function checkBlueskyHandle(handle: string): Promise<PlatformPresenceItem> {
@@ -1280,12 +1478,18 @@ export async function runFootprintScan(
   options?: {
     hibpApiKey?: string;
     numverifyApiKey?: string;
+    emailrepApiKey?: string;
     defaultCountry?: CountryCode;
   }
 ): Promise<FootprintScanResult> {
   const emailPromise =
     parsed.kind === "email" && parsed.emailDomain
-      ? analyzeEmail(parsed.normalized, parsed.emailDomain, options?.hibpApiKey)
+      ? analyzeEmail(
+          parsed.normalized,
+          parsed.emailDomain,
+          options?.hibpApiKey,
+          options?.emailrepApiKey
+        )
       : Promise.resolve(undefined);
 
   const phonePromise =
@@ -1298,6 +1502,8 @@ export async function runFootprintScan(
   const handle = parsed.candidateHandle;
   const platformPromise = handle
     ? Promise.all([
+        checkTelegramHandle(handle),
+        checkLinktreeHandle(handle),
         checkBlueskyHandle(handle),
         checkMastodonHandle(handle),
         checkRedditHandle(handle),

@@ -1,3 +1,4 @@
+import { lookup as lookupIndianCircle } from "@philotheephilix/phone-number-circle-locator";
 import { carrier, geocoder, timezones } from "libphonenumber-geo-carrier";
 import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max";
 import type { PhoneAnalysis } from "./footprint-types";
@@ -50,8 +51,9 @@ async function queryNumverify(
 }
 
 /**
- * Extracts ITU formatting, offline original carrier block, geocoded region, and
- * timezones via Google libphonenumber metadata, plus optional live Numverify lookup.
+ * Extracts ITU formatting, offline SIM operator & telecom circle (including
+ * Indian 4-digit mobile series), geocoded region, and timezones, plus optional
+ * live Numverify enrichment.
  */
 export async function analyzePhoneNumber(
   raw: string,
@@ -66,7 +68,7 @@ export async function analyzePhoneNumber(
       isPossible: false,
       callerNameNote:
         "Truecaller/caller names are proprietary and cannot be scraped automatically; use the Truecaller manual link below.",
-      note: "Could not parse as a standard international or national phone number. Try including a country code like +1 or +91.",
+      note: "Could not parse as a standard international or national phone number. Try including a country code like +91 or +1.",
     };
   }
 
@@ -84,6 +86,19 @@ export async function analyzePhoneNumber(
     ? "offline_prefix"
     : undefined;
   let regionLocation = offlineGeo || undefined;
+
+  if (parsed.country === "IN" && parsed.nationalNumber) {
+    const inLookup = lookupIndianCircle(parsed.nationalNumber);
+    if (inLookup) {
+      if (inLookup.operator) {
+        resolvedCarrier = inLookup.operator;
+        carrierSource = "offline_prefix";
+      }
+      if (inLookup.circle && !regionLocation) {
+        regionLocation = `${inLookup.circle} Telecom Circle (India)`;
+      }
+    }
+  }
 
   const numverifyKey =
     options?.numverifyApiKey?.trim() || process.env.NUMVERIFY_API_KEY?.trim();
@@ -124,7 +139,7 @@ export async function analyzePhoneNumber(
       carrierSource === "numverify_live"
         ? "Carrier and location enriched via live Numverify lookup."
         : resolvedCarrier
-          ? "Original SIM carrier estimated from offline ITU/libphonenumber prefix blocks (note: ported numbers via MNP may now be on a different operator)."
+          ? "Original SIM operator & telecom circle resolved from offline prefix tables (note: ported MNP numbers may now use a different carrier)."
           : "Validated against ITU-T E.164 numbering metadata.",
   };
 }

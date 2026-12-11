@@ -10,6 +10,7 @@ export async function POST(request: Request) {
       defaultCountry?: CountryCode;
       hibpApiKey?: string;
       numverifyApiKey?: string;
+      emailrepApiKey?: string;
     };
 
     const query = body.query?.trim() ?? "";
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
       defaultCountry: body.defaultCountry ?? "US",
       hibpApiKey: body.hibpApiKey,
       numverifyApiKey: body.numverifyApiKey,
+      emailrepApiKey: body.emailrepApiKey,
     });
 
     return NextResponse.json(result);

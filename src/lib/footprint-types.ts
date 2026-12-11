@@ -74,13 +74,27 @@ export interface EmailAnalysis {
   breachCheck: {
     status: "configured_required" | "clean" | "exposed" | "unverified";
     source: "XposedOrNot (Free)" | "Have I Been Pwned" | "None";
+    riskLabel?: string;
+    riskScore?: number;
+    pasteCount?: number;
     breaches: Array<{
       name: string;
       domain?: string;
       breachDate?: string;
+      industry?: string;
       dataClasses: string[];
     }>;
     note: string;
+  };
+  emailRep?: {
+    configured: boolean;
+    reputation?: string;
+    suspicious?: boolean;
+    references?: number;
+    firstSeen?: string;
+    lastSeen?: string;
+    profiles?: string[];
+    note?: string;
   };
 }
 

@@ -145,7 +145,7 @@ export function ScanWorkspace({
           <User className="h-5 w-5 text-emerald-500" />
           <h3 className="text-sm font-medium">Cross-Platform Handles</h3>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            Checks 13 open social, gaming, and developer APIs (Bluesky, Mastodon, Reddit, Chess.com, Roblox, GitHub, etc.).
+            Checks 15 open social, gaming, and developer APIs (Telegram, Linktree, Bluesky, Mastodon, Reddit, Chess.com, Roblox, GitHub, etc.).
           </p>
         </div>
       </div>
@@ -343,6 +343,50 @@ export function ScanWorkspace({
             </div>
           )}
 
+          {result.emailAnalysis.gravatar?.linkedAccounts &&
+            result.emailAnalysis.gravatar.linkedAccounts.length > 0 && (
+              <div className="studio-subtle space-y-2 rounded-xl p-3">
+                <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Gravatar Verified Accounts
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.emailAnalysis.gravatar.linkedAccounts.map((acc) => (
+                    <a
+                      key={acc.url}
+                      href={acc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono-code inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      {acc.shortname}
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {result.emailAnalysis.emailRep?.configured &&
+            result.emailAnalysis.emailRep.profiles &&
+            result.emailAnalysis.emailRep.profiles.length > 0 && (
+              <div className="studio-subtle space-y-2 rounded-xl p-3">
+                <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                  EmailRep Associated Platforms (Reputation:{" "}
+                  {result.emailAnalysis.emailRep.reputation ?? "unknown"})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.emailAnalysis.emailRep.profiles.map((prof) => (
+                    <span
+                      key={prof}
+                      className="font-mono-code rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-2 py-0.5 text-[11px] text-indigo-600 dark:text-indigo-400"
+                    >
+                      {prof}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
           {/* Breach Exposure Card */}
           <div className="studio-subtle space-y-2.5 rounded-xl p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -356,9 +400,16 @@ export function ScanWorkspace({
                   Breach Exposure ({result.emailAnalysis.breachCheck.source})
                 </span>
               </div>
-              <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
-                {result.emailAnalysis.breachCheck.status}
-              </span>
+              <div className="flex items-center gap-2">
+                {result.emailAnalysis.breachCheck.riskLabel && (
+                  <span className="font-mono-code rounded-md border border-rose-500/25 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-400">
+                    Risk: {result.emailAnalysis.breachCheck.riskLabel}
+                  </span>
+                )}
+                <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
+                  {result.emailAnalysis.breachCheck.status}
+                </span>
+              </div>
             </div>
             <p className="text-xs text-[var(--text-muted)]">
               {result.emailAnalysis.breachCheck.note}
